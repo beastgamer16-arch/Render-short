@@ -1,1 +1,67 @@
+name: Render 3PM Toy v3
+on:
+  workflow_dispatch:
+    inputs:
+      drive_url:
+        description: Google Drive link to the_3pm_toy_v3_full_kit.zip
+        required: true
+        type: string
 
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Setup project
+        env:
+          DRIVE_URL: ${{ github.event.inputs.drive_url }}
+        run: |
+          pip install -q gdown
+          gdown --fuzzy "$DRIVE_URL" -O kit.zip
+          unzip -q -o kit.zip
+          cd code
+          npm install --no-audit --no-fund
+          npx remotion browser ensure
+      - name: Render chunk
+        env:
+          CHUNK: ${{ matrix.chunk }}
+          VIDEO: 05_roblox_toy_3pm
+          NODE_OPTIONS: --dns-result-order=ipv4first
+        run: |
+          cd code
+          START=$(( CHUNK * 102 ))
+          END=$(( START + 101 ))
+          if [ $END -gt 1622 ]; then END=1622; fi
+          npx remotion render src/index.ts Video "part_${CHUNK}.mp4" --frames="${START}-${END}" --codec=h264 --crf=18 --image-format=jpeg --gl=swangle --concurrency=4 --muted --timeout=240000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.chunk }}
+          path: code/part_${{ matrix.chunk }}.mp4
+
+  stitch:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Stitch video and mix audio
+        env:
+          DRIVE_URL: ${{ github.event.inputs.drive_url }}
+        run: |
+          pip install -q gdown
+          gdown --fuzzy "$DRIVE_URL" -O kit.zip
+          unzip -q -o kit.zip "code/public/05_roblox_toy_3pm/*"
+          for i in $(seq 0 15); do echo "file 'part_${i}.mp4'" >> list.txt; done
+          ffmpeg -y -f concat -safe 0 -i list.txt -i code/public/05_roblox_toy_3pm/voice.wav -i code/public/05_roblox_toy_3pm/bed.wav -filter_complex "[1:a]volume=1.0[v1];[2:a]volume=0.85[b1];[v1][b1]amix=inputs=2:duration=first:dropout_transition=2[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -shortest the_3pm_toy_v3_fullhd.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: the_3pm_toy_v3_fullhd
+          path: the_3pm_toy_v3_fullhd.mp4
+          
