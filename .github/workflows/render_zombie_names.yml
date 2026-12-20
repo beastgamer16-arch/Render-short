@@ -1,0 +1,84 @@
+name: Render Zombie Names v4
+on:
+  workflow_dispatch:
+    inputs:
+      drive_url:
+        description: Google Drive link to zombie_names_v4_full_kit.zip
+        required: true
+        type: string
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download kit once from Google Drive
+        env:
+          DRIVE_URL: ${{ github.event.inputs.drive_url }}
+        run: |
+          pip install -q gdown
+          gdown "$DRIVE_URL" -O kit.zip
+          ls -lh kit.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          path: kit.zip
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/download-artifact@v4
+        with:
+          name: kit
+      - name: Setup project
+        run: |
+          mkdir -p proj
+          unzip -q -o kit.zip -d proj
+          if [ -d proj/code ]; then mv proj/code/* proj/ && rmdir proj/code; fi
+          cd proj
+          npm install --no-audit --no-fund
+          npx remotion browser ensure
+      - name: Render chunk
+        env:
+          CHUNK: ${{ matrix.chunk }}
+          VIDEO: 06_roblox_zombie_names
+          NODE_OPTIONS: --dns-result-order=ipv4first
+        run: |
+          cd proj
+          START=$(( CHUNK * 193 ))
+          END=$(( START + 192 ))
+          if [ $END -gt 3859 ]; then END=3859; fi
+          npx remotion render src/index.ts Video "part_${CHUNK}.mp4" --frames="${START}-${END}" --codec=h264 --crf=18 --image-format=jpeg --gl=swangle --concurrency=4 --muted --timeout=240000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.chunk }}
+          path: proj/part_${{ matrix.chunk }}.mp4
+
+  stitch:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Install ffmpeg, stitch video, and mix audio
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          mkdir -p audio_tmp
+          unzip -q -o kit.zip -d audio_tmp
+          VOICE=$(find audio_tmp -name "voice.wav" | head -n 1)
+          BED=$(find audio_tmp -name "bed.wav" | head -n 1)
+          for i in $(seq 0 19); do echo "file 'part_${i}.mp4'" >> list.txt; done
+          ffmpeg -y -f concat -safe 0 -i list.txt -i "$VOICE" -i "$BED" -filter_complex "[1:a]volume=1.0[v1];[2:a]volume=0.85[b1];[v1][b1]amix=inputs=2:duration=first:dropout_transition=2[a]" -map 0:v -map "[a]" -c:v copy -c:a aac -b:a 192k -shortest zombie_names_v4_fullhd.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zombie_names_v4_fullhd
+          path: zombie_names_v4_fullhd.mp4
+          
