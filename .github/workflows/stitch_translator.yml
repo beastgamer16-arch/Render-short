@@ -1,0 +1,59 @@
+name: Stitch 06_translator (30s Instant Finish)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  stitch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Unpack audio files
+        run: |
+          ZIP=$(find . -maxdepth 2 -name "*06_translator*.zip" | sort | tail -n 1)
+          unzip -o "$ZIP" "public/translator/*"
+
+      - name: Download all 12 saved chunks from latest render run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RUN_ID=$(gh run list --workflow=render_translator.yml --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "Downloading 12 chunks from run $RUN_ID"
+          mkdir -p chunks
+          gh run download "$RUN_ID" --dir chunks
+
+      - name: Stitch 12 chunks + unmodified voiceover & SFX
+        run: |
+          mkdir -p out
+          find chunks -name 'chunk_*.mp4' | sort | while read -r f; do
+            echo "file '$PWD/$f'"
+          done > list.txt
+          cat list.txt
+          ffmpeg -y -f concat -safe 0 -i list.txt \
+            -i public/translator/voice.flac \
+            -i public/translator/bed.flac \
+            -filter_complex "[1:a]volume=1.0[v];[2:a]volume=0.85[b];[v][b]amix=inputs=2:duration=first:normalize=0[a]" \
+            -map 0:v -map "[a]" \
+            -c:v copy \
+            -c:a aac -b:a 192k \
+            -movflags +faststart \
+            out/06_translator_1080x1920.mp4
+          ls -lh out/06_translator_1080x1920.mp4
+
+      - name: Upload final 1080x1920 MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: 06_translator_1080x1920
+          path: out/06_translator_1080x1920.mp4
+          retention-days: 14
+          
