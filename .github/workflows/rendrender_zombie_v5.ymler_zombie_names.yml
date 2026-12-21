@@ -11,13 +11,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Unpack kit and install dependencies
+      - name: Unpack kit, decode lossless audio, and bundle
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
           mkdir -p proj
-          KIT=$(ls -t zombie_names_v5_full_kit.zip zombie_names*_full_kit.zip 2>/dev/null | head -n 1)
+          KIT=$(ls -t zombie_names_v5_compact_kit.zip zombie_names_v5_full_kit.zip zombie_names*_kit.zip 2>/dev/null | head -n 1)
           echo "Using kit: $KIT"
           unzip -q "$KIT" -d proj
           if [ -d proj/code ]; then mv proj/code/* proj/ && rmdir proj/code; fi
+          if [ -f proj/public/06_roblox_zombie_names/voice.flac ]; then
+            ffmpeg -y -v error -i proj/public/06_roblox_zombie_names/voice.flac proj/public/06_roblox_zombie_names/voice.wav
+            ffmpeg -y -v error -i proj/public/06_roblox_zombie_names/bed.flac proj/public/06_roblox_zombie_names/bed.wav
+          fi
           cd proj
           npm ci --prefer-offline || npm install
           VIDEO=06_roblox_zombie_names npx remotion bundle src/index.ts
