@@ -1,0 +1,114 @@
+name: Render Cat Detectives (v8 Full HD)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install FFmpeg & unpack v8 compact kit
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          mkdir -p proj
+          KIT="cat_detectives_v8_compact_kit.zip"
+          echo "Using kit: $KIT"
+          unzip -q "$KIT" -d proj
+          if [ -d proj/code ]; then mv proj/code/* proj/ && rmdir proj/code; fi
+          ffmpeg -y -v error -i proj/public/cat_detectives/voice.flac -ar 48000 proj/public/cat_detectives/voice.wav
+          ffmpeg -y -v error -i proj/public/cat_detectives/bed.flac -ar 48000 proj/public/cat_detectives/bed.wav
+          cd proj
+          npm ci --prefer-offline || npm install
+          VIDEO=07_roblox_cat_detectives npx remotion bundle src/index.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cat-detectives-v8-bundle
+          path: |
+            proj/build
+            proj/public/cat_detectives/voice.wav
+            proj/public/cat_detectives/bed.wav
+            proj/package.json
+            proj/package-lock.json
+          retention-days: 1
+
+  render:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chunk: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/download-artifact@v4
+        with:
+          name: cat-detectives-v8-bundle
+          path: proj
+      - name: Install Remotion CLI & Render chunk ${{ matrix.chunk }}
+        run: |
+          cd proj
+          npm ci --prefer-offline || npm install
+          CHUNK=${{ matrix.chunk }}
+          START=$(( CHUNK * 144 ))
+          END=$(( START + 143 ))
+          if [ $END -gt 2878 ]; then END=2878; fi
+          echo "Rendering frames $START-$END (1080x1920 @ 30fps)"
+          npx remotion render build Video "chunk_$(printf '%02d' $CHUNK).mp4" \
+            --frames=${START}-${END} \
+            --gl=swangle \
+            --concurrency=2 \
+            --muted \
+            --crf=18 \
+            --timeout=120000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chunk-${{ matrix.chunk }}
+          path: proj/chunk_*.mp4
+          retention-days: 1
+
+  stitch:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: chunk-*
+          path: chunks
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: cat-detectives-v8-bundle
+          path: audio_src
+      - name: Stitch Full HD video with Voice + BGM (-11 LUFS)
+        run: |
+          ls -1 chunks/chunk_*.mp4 | sort | sed "s/^/file '/;s/$/'/" > list.txt
+          cat list.txt
+          ffmpeg -y -f concat -safe 0 -i list.txt -c copy video_silent.mp4
+          ffmpeg -y \
+            -i video_silent.mp4 \
+            -i audio_src/public/cat_detectives/voice.wav \
+            -i audio_src/public/cat_detectives/bed.wav \
+            -filter_complex "[1:a]apad=whole_dur=95.95,volume=1.22[v1];[2:a]volume=1.22[b1];[v1][b1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]" \
+            -map 0:v:0 -map "[aout]" \
+            -c:v copy -c:a aac -b:a 192k -ar 48000 \
+            -movflags +faststart \
+            -shortest \
+            The_Cat_Detectives_v8_1080p.mp4
+          ls -lh The_Cat_Detectives_v8_1080p.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: The_Cat_Detectives_v8_1080p
+          path: The_Cat_Detectives_v8_1080p.mp4
+          retention-days: 7
+          
