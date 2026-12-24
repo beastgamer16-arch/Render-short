@@ -1,0 +1,117 @@
+name: Render Moon Mender (1080p 20x Parallel)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        batch:
+          - { name: b01, shots: "s019,s050" }
+          - { name: b02, shots: "s002,s032" }
+          - { name: b03, shots: "s014,s041" }
+          - { name: b04, shots: "s016,s029" }
+          - { name: b05, shots: "s020,s053" }
+          - { name: b06, shots: "s028,s030,s042" }
+          - { name: b07, shots: "s008,s040,s046" }
+          - { name: b08, shots: "s001,s026,s034" }
+          - { name: b09, shots: "s012,s035,s052" }
+          - { name: b10, shots: "s011,s018,s047" }
+          - { name: b11, shots: "s004,s043,s049" }
+          - { name: b12, shots: "s039,s044,s048" }
+          - { name: b13, shots: "s006,s013,s024" }
+          - { name: b14, shots: "s033,s038,s051" }
+          - { name: b15, shots: "s015,s021,s025" }
+          - { name: b16, shots: "s003,s005,s037" }
+          - { name: b17, shots: "s010,s036,s054" }
+          - { name: b18, shots: "s007,s023,s055" }
+          - { name: b19, shots: "s009,s022,s045" }
+          - { name: b20, shots: "s017,s027,s031" }
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack Moon Mender bundle
+        run: unzip -q -o moon_mender_v10_bundle.zip -d moon_mender
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow
+        run: pip install pillow
+
+      - name: Install Blender 3.4.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxrender1 libxi6 libxkbcommon0 libgl1 libgomp1 libsm6 libxext6 xz-utils
+          wget -q https://download.blender.org/release/Blender3.4/blender-3.4.1-linux-x64.tar.xz
+          tar -xf blender-3.4.1-linux-x64.tar.xz
+          echo "$PWD/blender-3.4.1-linux-x64" >> "$GITHUB_PATH"
+
+      - name: Render shot batch
+        working-directory: moon_mender
+        run: python3 render.py --shots "${{ matrix.batch.shots }}" --workers 2
+
+      - name: Upload rendered frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: moon-mender-frames-${{ matrix.batch.name }}
+          path: moon_mender/work/frames/final/
+          retention-days: 7
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moon-mender-logs-${{ matrix.batch.name }}
+          path: moon_mender/work/logs/
+          retention-days: 7
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack Moon Mender bundle
+        run: unzip -q -o moon_mender_v10_bundle.zip -d moon_mender
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow & FFmpeg
+        run: |
+          pip install pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Download all 20 frame batches
+        uses: actions/download-artifact@v4
+        with:
+          pattern: moon-mender-frames-*
+          path: moon_mender/work/frames/final/
+          merge-multiple: true
+
+      - name: Verify frame count and assemble final MP4
+        working-directory: moon_mender
+        run: |
+          find work/frames/final -name "*.png" | wc -l
+          python3 assemble.py
+
+      - name: Upload final 1080p video
+        uses: actions/upload-artifact@v4
+        with:
+          name: moon-mender-final-1080p
+          path: moon_mender/work/out/final.mp4
+          retention-days: 14
+          
