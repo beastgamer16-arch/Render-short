@@ -1,0 +1,120 @@
+name: Render The Lightkeeper v6 (1080p 20x Parallel)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        batch:
+          - { name: b01, shots: "s020,s024" } # 141 frames
+          - { name: b02, shots: "s021,s036" } # 137 frames
+          - { name: b03, shots: "s007,s017" } # 134 frames
+          - { name: b04, shots: "s009,s050,s055" } # 147 frames
+          - { name: b05, shots: "s012,s016,s023" } # 155 frames
+          - { name: b06, shots: "s004,s006,s011" } # 153 frames
+          - { name: b07, shots: "s010,s019,s054" } # 160 frames
+          - { name: b08, shots: "s026,s043,s057" } # 163 frames
+          - { name: b09, shots: "s002,s022,s040" } # 152 frames
+          - { name: b10, shots: "s029,s030,s033" } # 159 frames
+          - { name: b11, shots: "s015,s028,s032" } # 161 frames
+          - { name: b12, shots: "s008,s038,s047" } # 163 frames
+          - { name: b13, shots: "s014,s037,s052" } # 148 frames
+          - { name: b14, shots: "s044,s048,s056" } # 148 frames
+          - { name: b15, shots: "s003,s042,s049" } # 155 frames
+          - { name: b16, shots: "s018,s027,s045" } # 160 frames
+          - { name: b17, shots: "s001,s005,s046" } # 163 frames
+          - { name: b18, shots: "s013,s041,s053" } # 163 frames
+          - { name: b19, shots: "s025,s035,s039" } # 162 frames
+          - { name: b20, shots: "s031,s034,s051" } # 163 frames
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Lightkeeper v6 bundle
+        run: |
+          unzip -q lightkeeper_v6_bundle.zip
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow
+        run: pip install pillow
+
+      - name: Install Blender 3.4.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxrender1 libxi6 libxkbcommon0 libgl1 libgomp1 libsm6 libxext6 xz-utils
+          wget -q https://download.blender.org/release/Blender3.4/blender-3.4.1-linux-x64.tar.xz
+          tar -xf blender-3.4.1-linux-x64.tar.xz
+          echo "$PWD/blender-3.4.1-linux-x64" >> "$GITHUB_PATH"
+
+      - name: Render shot batch
+        working-directory: lightkeeper_kit
+        run: |
+          python3 render.py --shots "${{ matrix.batch.shots }}" --workers 2
+
+      - name: Upload rendered frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: lightkeeper-frames-${{ matrix.batch.name }}
+          path: lightkeeper_kit/work/frames/final/
+          retention-days: 7
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lightkeeper-logs-${{ matrix.batch.name }}
+          path: lightkeeper_kit/work/logs/
+          retention-days: 7
+
+  assemble:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract Lightkeeper v6 bundle
+        run: |
+          unzip -q lightkeeper_v6_bundle.zip
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow & FFmpeg
+        run: |
+          pip install pillow
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+
+      - name: Download all 20 frame batches
+        uses: actions/download-artifact@v4
+        with:
+          pattern: lightkeeper-frames-*
+          path: lightkeeper_kit/work/frames/final/
+          merge-multiple: true
+
+      - name: Verify frame count and assemble final 1080p MP4
+        working-directory: lightkeeper_kit
+        run: |
+          COUNT=$(find work/frames/final -name "*.png" | wc -l)
+          echo "Found $COUNT rendered frames (expected 3087)"
+          python3 assemble.py
+
+      - name: Upload final 1080p video
+        uses: actions/upload-artifact@v4
+        with:
+          name: lightkeeper-final-1080p
+          path: lightkeeper_kit/work/out/final.mp4
+          retention-days: 14
